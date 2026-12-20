@@ -24,3 +24,7 @@ Painel de alertas por vencimento (até 30 dias), estoque mínimo, compartilhamen
 
 ## Publicação
 O Node serve a rota `/empresas.html` e manifest PWA. O deploy deve aplicar o commit ao aplicativo existente no iContainer e conservar as variáveis e volumes atuais. O GitHub Pages não substitui o servidor das planilhas nem o domínio do VPS. Não publicar arquivos privados ou segredos.
+
+## Extensões de automação
+Aplique também `supabase/enterprise-automation.sql`. A análise de texto de documentos (sem OCR) possui confirmação explícita e cota mensal por empresa: 20/100/300 nos planos Básico/Pro/Empresarial; o plano gratuito não envia texto ao provedor. Publique `gt-assistant` (com JWT validado na própria função) e configure `GT_GROQ_API_KEY` e `GT_GROQ_MODEL`. Revise privacidade e quais dados podem ser enviados antes de ativar.
+A função `gt-reminders` envia um único resumo diário para o proprietário das empresas pagas que aceitam receber e-mail. Requer `GT_REMINDER_JOB_SECRET`, `RESEND_API_KEY`, `GT_REMINDER_FROM` (remetente verificado) e `GT_PUBLIC_URL`; configure um agendamento diário autenticado, com o segredo em cofre, chamando POST /functions/v1/gt-reminders. O código não dispara mensagens sem configuração e opt-in. O WhatsApp continua compartilhamento manual; disparo automático exige WhatsApp Business API e modelos de mensagem aprovados.
