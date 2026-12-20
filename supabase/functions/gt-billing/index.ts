@@ -10,7 +10,7 @@ const productionProject=env("SUPABASE_URL").includes("pzywcdhmwzkbaotyibti");
 const ready=Boolean(!(mode==="test"&&productionProject)&&["test","live"].includes(mode)&&stripeKey&&stripeKey.includes("_"+mode+"_")&&site.startsWith("https://")&&env("GT_STRIPE_WEBHOOK_SECRET")&&Object.values(priceIds).every(Boolean));
 const stripe=stripeKey?new Stripe(stripeKey,{apiVersion:"2026-11-18.endive",httpClient:Stripe.createFetchHttpClient()}):null;
 const admin=createClient(env("SUPABASE_URL"),env("SUPABASE_SERVICE_ROLE_KEY"),{auth:{persistSession:false,autoRefreshToken:false}});
-const allowedOrigins=new Set([site?new URL(site).origin:"","https://daymoney.com.br","https://www.daymoney.com.br","https://globaltoolsfinanceirosaas.vps11710.panel.icontainer.work","https://tferre21.github.io"]);
+const allowedOrigins=new Set([site.startsWith("https://")?new URL(site).origin:"","https://daymoney.com.br","https://www.daymoney.com.br","https://globaltoolsfinanceirosaas.vps11710.panel.icontainer.work","https://tferre21.github.io"]);
 const cors=(req:Request)=>({"Access-Control-Allow-Origin":allowedOrigins.has(req.headers.get("origin")||"")?req.headers.get("origin")!:"null","Access-Control-Allow-Methods":"POST, OPTIONS","Access-Control-Allow-Headers":"authorization, x-client-info, apikey, content-type","Vary":"Origin"});
 const response=(req:Request,status:number,body:unknown)=>new Response(JSON.stringify(body),{status,headers:{...cors(req),"content-type":"application/json","cache-control":"no-store"}});
 function check<T>(r:{data:T,error:{message:string}|null}):T {if(r.error)throw new Error(r.error.message);return r.data}
@@ -59,12 +59,13 @@ Deno.serve(async req=>{
  if(req.method!=="POST")return response(req,405,{error:"Método não permitido"});
  try{
   if(req.headers.has("stripe-signature"))return await webhook(req);
-  if(!ready||!stripe)return response(req,503,{error:"Planos empresariais aguardam configuração e validação no ambiente Stripe de teste."});
   const token=req.headers.get("authorization")?.replace(/^Bearer /i,"");
   if(!token)return response(req,401,{error:"Entre em sua conta."});
   const {data,error}=await admin.auth.getUser(token);
   const user=data.user;if(error||!user?.email_confirmed_at)return response(req,401,{error:"Conta confirmada necessária."});
   const body=await req.json(),action=body.action,plan=body.plan;
+  if(action==="status")return response(req,200,{available:ready&&Boolean(stripe)});
+  if(!ready||!stripe)return response(req,503,{code:"billing_not_ready",error:"Contratação empresarial ainda não habilitada. Nenhum pagamento foi iniciado."});
   const existing=check(await admin.from("gt_entitlements").select("*").eq("owner_id",user.id).maybeSingle());
   if(action==="portal") {
    if(!existing?.stripe_customer_id)return response(req,404,{error:"Não existe assinatura empresarial para esta conta."});
@@ -72,9 +73,9 @@ Deno.serve(async req=>{
    return response(req,200,{url:portal.url});
   }
   if(action!=="checkout"||!Object.hasOwn(amounts,plan))return response(req,400,{error:"Plano inválido"});
-  if(existing?.status==="review")return response(req,409,{error:"Entre em contato com suporte para revisar seu pagamento."});
+  if(existing?.status==="review")return response(req,409,{code:"billing_review",error:"Entre em contato com suporte para revisar seu pagamento."});
   const price=await stripe.prices.retrieve(priceIds[plan],{expand:["product"]});
-  if(!price.active||price.unit_amount!==amounts[plan]||price.currency!=="brl"||price.recurring?.interval!=="month"||price.recurring.interval_count!==1||!(price.product as Stripe.Product).active)return response(req,503,{error:"Preço não disponível."});
+  if(!price.active||price.unit_amount!==amounts[plan]||price.currency!=="brl"||price.recurring?.interval!=="month"||price.recurring.interval_count!==1||!(price.product as Stripe.Product).active)return response(req,503,{code:"price_unavailable",error:"Preço não disponível."});
   let customer=existing?.stripe_customer_id;
   if(!customer){
    const c=await stripe.customers.create({email:user.email,metadata:{app:"globaltools-empresas",owner_id:user.id}},{idempotencyKey:"gt-customer-"+user.id});
@@ -89,7 +90,7 @@ Deno.serve(async req=>{
    return response(req,200,{url:portal.url});
   }
   const existingCheckout=await stripe.checkout.sessions.list({customer,status:"open",limit:10});
-  if(existingCheckout.data.some(s=>s.mode==="subscription"))return response(req,409,{error:"Já existe um checkout em aberto para esta conta. Conclua-o ou aguarde a expiração."});
+  if(existingCheckout.data.some(s=>s.mode==="subscription"))return response(req,409,{code:"checkout_open",error:"Já existe um checkout em aberto para esta conta. Conclua-o ou aguarde a expiração."});
   const checkout=await stripe.checkout.sessions.create({mode:"subscription",customer,line_items:[{price:price.id,quantity:1}],client_reference_id:user.id,success_url:site+"/empresas.html?billing=success",cancel_url:site+"/empresas.html?billing=cancel",integration_identifier:"globaltools-empresas-gtdocsbr"},{idempotencyKey:"gt-checkout-"+user.id+"-"+plan+"-"+Math.floor(Date.now()/300000)});
   return response(req,200,{url:checkout.url});
  }catch(err){console.error("[gt-billing]",err instanceof Error?err.name:"error");return response(req,500,{error:"Não foi possível concluir a operação de cobrança. Tente mais tarde."})}
