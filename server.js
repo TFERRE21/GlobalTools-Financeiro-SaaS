@@ -12,6 +12,7 @@ const types = {
   ".css": "text/css; charset=utf-8",
   ".js": "text/javascript; charset=utf-8",
   ".json": "application/json; charset=utf-8",
+  ".webmanifest": "application/manifest+json; charset=utf-8",
   ".svg": "image/svg+xml",
   ".png": "image/png",
   ".jpg": "image/jpeg",
@@ -253,6 +254,10 @@ const server = http.createServer(async (req, res) => {
     const url = new URL(req.url || "/", "http://localhost");
     let pathname = decodeURIComponent(url.pathname);
     if (pathname === "/") pathname = "/index.html";
+    const publicRoot = new Set(["index.html","conta.html","dashboard.html","empresas.html","config.js","auth.js","app.js","dashboard.js","dashboard.css","empresas.js","empresas.css","styles.css","manifest.webmanifest","gt-sw.js","gt-icon.svg","gt-icon-192.png","gt-icon-512.png","estoque-checkout.js","obrigado-estoque.html","obrigado-planilha.html","privacidade.html","termos.html","prospeccao.html","robots.txt","sitemap.xml","BingSiteAuth.xml"]);
+    if (!publicRoot.has(pathname.replace(/^\//, ""))) {
+      res.writeHead(404, {"content-type":"text/plain; charset=utf-8"}); res.end("Not found"); return;
+    }
     const target = path.resolve(root, "." + pathname);
 
     if (target !== root && !target.startsWith(root + path.sep)) {
@@ -360,3 +365,4 @@ function json(res, status, body) {
 server.listen(port, "0.0.0.0", () => {
   console.log(`GlobalTools Financeiro SaaS listening on 0.0.0.0:${port}`);
 });
+

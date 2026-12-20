@@ -1,3 +1,7 @@
+# GlobalTools Empresas + Base Financeira
+
+A área empresarial está em [empresas.html](empresas.html), com documentação de instalação, limites de planos e cobrança em [EMPRESAS.md](EMPRESAS.md). O histórico e a configuração original abaixo descrevem o produto financeiro legado.
+
 # Base Financeira SaaS
 
 Aplicação inicial para controle financeiro de micro e pequenas empresas, com página de apresentação e painel demonstrativo.
@@ -67,3 +71,4 @@ Foi adicionado um scaffold de backend em `worker/` para Cloudflare Workers:
 
 ## Prospecção responsável
 Use informações empresariais públicas de forma compatível com a LGPD, com finalidade e base legal avaliadas, mensagem identificando o remetente, transparência sobre a origem do contato e descadastro simples. Não faça disparos em massa sem controles e não use e-mails pessoais coletados sem avaliação. O repositório não envia e-mails automaticamente.
+

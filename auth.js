@@ -4,7 +4,7 @@
   const config = window.GLOBALTOOLS_CONFIG || {};
   const form = $("#authForm");
   const message = $("#authMessage");
-  let mode = "login";
+  let mode = new URLSearchParams(window.location.search).get("mode")==="signup" ? "signup" : "login";
   let client = null;
 
   function setMessage(text, isError = false) {
@@ -22,14 +22,14 @@
     if (clearMessage) setMessage("");
   }
   function accountUrl() {
-    const url = new URL("conta.html", config.publicSiteUrl || window.location.href);
-    url.searchParams.set("next", "subscribe");
+    const url = new URL("conta.html", window.location.href);
+    url.searchParams.set("next", new URLSearchParams(window.location.search).get("next")==="subscribe" ? "subscribe" : "empresas");
     return url.toString();
   }
   function goToPanel(forceSubscribe = false) {
     const subscribe = forceSubscribe || new URLSearchParams(window.location.search).get("next") === "subscribe";
-    const target = subscribe ? "dashboard.html?billing=subscribe" : "index.html#painel";
-    window.location.assign(new URL(target, config.publicSiteUrl || window.location.href).toString());
+    const target = subscribe ? "dashboard.html?billing=subscribe" : "empresas.html";
+    window.location.assign(new URL(target, window.location.href).toString());
   }
 
   $("#toggleMode").addEventListener("click", () => {
@@ -69,7 +69,7 @@
         });
         if (error) throw error;
         if (data.session) {
-          goToPanel(true);
+          goToPanel();
           return;
         }
         setMessage("O Supabase recebeu a solicitação, mas isso não confirma que um e-mail foi enviado. Verifique a caixa de entrada e o spam. Se nada chegar, o administrador precisa conferir o SMTP do Supabase e os limites de envio do Resend.");
