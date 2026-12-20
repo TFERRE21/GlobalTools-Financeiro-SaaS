@@ -4,113 +4,163 @@
   const config = window.GLOBALTOOLS_CONFIG || {};
   const form = $("#authForm");
   const message = $("#authMessage");
-  let mode = new URLSearchParams(window.location.search).get("mode")==="signup" ? "signup" : "login";
-  let client = null;
+  const params = new URLSearchParams(window.location.search);
+  const callback = new URLSearchParams(window.location.hash.slice(1));
+  // Never infer account existence from a successful signup response.
+  let mode = params.get("mode") === "signup" ? "signup" : "login";
+  let client = null, busy = false, recoverySession = false;
+  const recoveryCallback = callback.get("type") === "recovery";
+  const callbackError = callback.has("error") || params.has("error");
 
+  const copy = {
+    login: ["Acesse sua conta", "Entre para acompanhar suas operações financeiras e empresariais.", "Entrar no sistema →", "＋ Criar nova conta"],
+    signup: ["Crie sua conta", "Comece a organizar as finanças da sua empresa.", "Criar minha conta →", "Já tenho uma conta"],
+    forgot: ["Recuperar senha", "Informe o e-mail que você usou no cadastro.", "Enviar link de recuperação", "Voltar para entrar"],
+    resend: ["Confirmar e-mail", "Informe o e-mail informado no cadastro.", "Reenviar confirmação", "Voltar para entrar"],
+    recovery: ["Defina sua nova senha", "Crie uma senha com pelo menos 8 caracteres.", "Salvar nova senha", "Voltar para entrar"]
+  };
   function setMessage(text, isError = false) {
     message.textContent = text;
     message.style.color = isError ? "#b42318" : "#52647f";
   }
+  function field(id, name, show, required = show) {
+    $(id).hidden = !show;
+    form.elements[name].disabled = !show;
+    form.elements[name].required = required;
+  }
   function refreshMode(clearMessage = true) {
-    const signup = mode === "signup";
-    $("#authTitle").textContent = signup ? "Crie sua conta" : "Acesse sua conta";
-    $("#authSubmit").textContent = signup ? "Criar minha conta →" : "Entrar no sistema →";
-    $("#toggleMode").textContent = signup ? "Já tenho uma conta" : "＋ Criar nova conta";
-    $("#nameLabel").hidden = !signup;
-    form.elements.password.autocomplete = signup ? "new-password" : "current-password";
-    form.elements.password.placeholder = signup ? "Crie uma senha com pelo menos 8 caracteres" : "Digite sua senha";
+    const signup = mode === "signup", recovery = mode === "recovery";
+    const pwd = signup || recovery || mode === "login";
+    const labels = copy[mode];
+    $("#authTitle").textContent = labels[0];
+    $(".auth-subtitle").textContent = labels[1];
+    $("#authSubmit").textContent = busy ? "Aguarde..." : labels[2];
+    $("#toggleMode").textContent = labels[3];
+    $("#toggleMode").hidden = recovery;
+    $(".auth-split").hidden = recovery;
+    $(".auth-help").hidden = recovery;
+    $("#forgotPassword").hidden = mode === "forgot";
+    $("#resendConfirmation").hidden = mode === "resend";
+    field("#emailLabel", "email", !recovery);
+    field("#passwordLabel", "password", pwd);
+    field("#nameLabel", "fullName", signup);
+    field("#confirmLabel", "confirmPassword", recovery);
+    $("#passwordText").textContent = recovery ? "Nova senha" : "Senha";
+    form.elements.password.autocomplete = signup || recovery ? "new-password" : "current-password";
+    form.elements.password.minLength = signup || recovery ? 8 : 1;
+    form.elements.password.placeholder = signup || recovery ? "Pelo menos 8 caracteres" : "Digite sua senha";
+    $("#authSubmit").disabled = busy || !client || (recovery && !recoverySession);
+    for (const id of ["#toggleMode", "#forgotPassword", "#resendConfirmation"]) $(id).disabled = busy;
     if (clearMessage) setMessage("");
   }
   function accountUrl() {
     const url = new URL("conta.html", window.location.href);
-    url.searchParams.set("next", new URLSearchParams(window.location.search).get("next")==="subscribe" ? "subscribe" : "empresas");
+    url.searchParams.set("next", params.get("next") === "subscribe" ? "subscribe" : "empresas");
     return url.toString();
   }
-  function goToPanel(forceSubscribe = false) {
-    const subscribe = forceSubscribe || new URLSearchParams(window.location.search).get("next") === "subscribe";
-    const target = subscribe ? "dashboard.html?billing=subscribe" : "empresas.html";
+  function goToPanel() {
+    const target = params.get("next") === "subscribe" ? "dashboard.html?billing=subscribe" : "empresas.html";
     window.location.assign(new URL(target, window.location.href).toString());
   }
-
-  $("#toggleMode").addEventListener("click", () => {
-    mode = mode === "login" ? "signup" : "login";
+  function changeMode(next) {
+    if (busy || recoverySession) return;
+    mode = next;
+    form.elements.password.value = "";
+    form.elements.confirmPassword.value = "";
     refreshMode();
-  });
+  }
+  function showRecovery() {
+    recoverySession = true;
+    mode = "recovery";
+    refreshMode();
+  }
+  $("#toggleMode").addEventListener("click", () => changeMode(mode === "login" ? "signup" : "login"));
+  $("#forgotPassword").addEventListener("click", () => changeMode("forgot"));
+  $("#resendConfirmation").addEventListener("click", () => changeMode("resend"));
 
   form.addEventListener("submit", async (event) => {
     event.preventDefault();
-    if (!form.reportValidity()) return;
-    if (!client) {
-      setMessage("A conexão com o serviço de contas não foi carregada. Atualize a página; se persistir, confira a configuração do Supabase.", true);
-      return;
-    }
+    if (busy || !client || !form.reportValidity()) return;
     const email = String(form.elements.email.value || "").trim();
     const password = String(form.elements.password.value || "");
     const fullName = String(form.elements.fullName.value || "").trim();
     const submittedMode = mode;
     if (submittedMode === "signup" && !fullName) {
-      form.elements.fullName.setCustomValidity("Informe seu nome completo.");
-      form.elements.fullName.reportValidity();
-      form.elements.fullName.setCustomValidity("");
-      return;
+      setMessage("Informe seu nome completo.", true); return;
     }
-    const submit = $("#authSubmit");
-    submit.disabled = true;
-    submit.textContent = "Aguarde...";
+    if (submittedMode === "recovery" && (!recoverySession || password !== form.elements.confirmPassword.value)) {
+      setMessage("As senhas precisam ser iguais. Confira e tente novamente.", true); return;
+    }
+    busy = true; refreshMode();
     try {
       if (submittedMode === "signup") {
         const { data, error } = await client.auth.signUp({
-          email,
-          password,
-          options: {
-            data: { full_name: fullName },
-            emailRedirectTo: accountUrl()
-          }
+          email, password, options: { data: { full_name: fullName }, emailRedirectTo: accountUrl() }
         });
         if (error) throw error;
-        if (data.session) {
-          goToPanel();
-          return;
-        }
-        setMessage("O Supabase recebeu a solicitação, mas isso não confirma que um e-mail foi enviado. Verifique a caixa de entrada e o spam. Se nada chegar, o administrador precisa conferir o SMTP do Supabase e os limites de envio do Resend.");
+        if (data.session) { goToPanel(); return; }
+        mode = "login";
+        form.elements.password.value = "";
+        setMessage("Se for um novo cadastro, confira seu e-mail e a pasta de spam para confirmar a conta. Se você já possui conta, entre ou recupere sua senha.");
+      } else if (submittedMode === "forgot") {
+        const { error } = await client.auth.resetPasswordForEmail(email, { redirectTo: accountUrl() });
+        if (error) throw error;
+        setMessage("Se houver uma conta com este e-mail, você receberá um link para redefinir a senha. Confira também o spam.");
+      } else if (submittedMode === "resend") {
+        const { error } = await client.auth.resend({ type: "signup", email, options: { emailRedirectTo: accountUrl() } });
+        if (error) throw error;
+        setMessage("Se houver uma confirmação pendente, um novo link poderá chegar por e-mail. Se já confirmou, entre ou recupere sua senha.");
+      } else if (submittedMode === "recovery") {
+        const { error } = await client.auth.updateUser({ password });
+        if (error) throw error;
+        recoverySession = false;
+        setMessage("Senha atualizada. Abrindo seu painel...");
+        goToPanel(); return;
       } else {
         const { data, error } = await client.auth.signInWithPassword({ email, password });
         if (error) throw error;
-        if (data.session) {
-          goToPanel();
-          return;
-        }
-        setMessage("Login sem sessão ativa. Confirme o e-mail cadastrado ou solicite uma nova confirmação.");
+        if (data.session) { goToPanel(); return; }
+        setMessage("Não foi possível iniciar sua sessão. Tente novamente.", true);
       }
     } catch (error) {
-      const raw = String(error?.message || "");
-      if (/after .* seconds|rate limit|email rate limit|over_email_send_rate_limit/i.test(raw)) {
-        setMessage("O limite de envio de e-mails do Supabase foi atingido. Aguarde o tempo informado antes de tentar novamente; não repita o cadastro.", true);
-      } else if (/user already registered|already been registered/i.test(raw)) {
-        setMessage("Este e-mail já está cadastrado. Tente entrar. Se a conta não estiver confirmada, precisamos corrigir o envio de confirmação.", true);
-      } else if (/email not confirmed/i.test(raw)) {
-        setMessage("Sua conta existe, mas o e-mail ainda não foi confirmado. Confira o SMTP/Resend e peça uma nova confirmação depois de corrigir o envio.", true);
+      const raw = String(error?.message || ""), code = String(error?.code || "");
+      if (/rate.limit|after .* seconds|over_email_send_rate_limit/i.test(raw + " " + code)) {
+        setMessage("Muitas tentativas em pouco tempo. Aguarde antes de solicitar outro e-mail.", true);
+      } else if (/user already registered|already been registered|user_already_exists/i.test(raw + " " + code)) {
+        mode = "login";
+        form.elements.password.value = "";
+        setMessage("Se você já possui uma conta, entre ou recupere sua senha.");
+      } else if (/email not confirmed|email_not_confirmed/i.test(raw + " " + code)) {
+        setMessage("Confirme seu e-mail antes de entrar. Use a opção Reenviar confirmação.", true);
+      } else if (/invalid login credentials|invalid_credentials/i.test(raw + " " + code)) {
+        setMessage("E-mail ou senha incorretos. Confira os dados ou use Esqueci minha senha.", true);
+      } else if (/smtp|sending.*email|email.*send/i.test(raw)) {
+        setMessage("Não foi possível enviar o e-mail agora. Tente novamente mais tarde.", true);
       } else {
-        setMessage(raw || "Não foi possível concluir. Confira os dados e tente novamente.", true);
+        setMessage("Não foi possível concluir. Confira os dados e tente novamente.", true);
       }
     } finally {
-      submit.disabled = false;
-      refreshMode(false);
+      busy = false; refreshMode(false);
     }
   });
 
   if (window.supabase && config.supabaseUrl && config.supabaseAnonKey) {
     client = window.supabase.createClient(config.supabaseUrl, config.supabaseAnonKey);
+    client.auth.onAuthStateChange((event, session) => {
+      if (event === "PASSWORD_RECOVERY" && session) showRecovery();
+    });
     client.auth.getSession().then(({ data, error }) => {
-      if (error) {
-        setMessage("Não foi possível verificar sua sessão. Atualize a página.", true);
+      if (error || callbackError) {
+        setMessage("O link de acesso pode ter expirado. Solicite outro link de confirmação ou recuperação.", true);
         return;
       }
-      if (data.session) {
-        setMessage("Você já está conectado. Abrindo seu painel...");
-        setTimeout(() => goToPanel(), 500);
+      if (recoveryCallback && !recoverySession) {
+        if (!data.session) setMessage("Link de recuperação inválido ou expirado. Solicite um novo.", true);
+        return;
       }
+      if (data.session && !recoverySession) goToPanel();
     }).catch(() => setMessage("Não foi possível verificar sua sessão. Atualize a página.", true));
   }
   refreshMode();
+  if (!client) setMessage("Não foi possível conectar ao serviço de contas. Atualize a página.", true);
 })();
